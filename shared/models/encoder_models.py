@@ -123,7 +123,8 @@ class AEModel(nn.Module):
       self.require_upscale = True
 
     self.fc_layer = nn.Linear(encoder_out_dim, self.latent_dim)
-    
+    latent_dim_before_activation = self.latent_dim
+
     if fta:
       fta_params = fta_params or {}
       self.fc_activation = FTA(self.latent_dim, **fta_params)
@@ -137,9 +138,10 @@ class AEModel(nn.Module):
       if fta:
         raise ValueError('AEModel cannot be stochastic and use FTA!')
       self.std_layer = nn.Linear(encoder_out_dim, self.latent_dim)
-    
 
+    self.reverse_activation = nn.Linear(self.latent_dim, latent_dim_before_activation)
     self.decoder = decoder if decoder else create_decoder(obs_dim)
+
     if self.require_upscale:
       self.z_upscale_layer = nn.Linear(self.latent_dim, encoder_out_dim)
       self.decoder = nn.Sequential(
@@ -208,6 +210,8 @@ class AEModel(nn.Module):
     return latents
 
   def decode(self, z):
+    if self.encoder_type == 'fta_ae':
+      z = self.reverse_activation(z)
     return self.decoder(z)
 
   def forward(self, x, return_all=False):
