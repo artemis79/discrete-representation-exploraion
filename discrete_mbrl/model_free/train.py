@@ -22,6 +22,8 @@ from rl_utils import *
 
 def increment_counts(counts, state, act):
   state_np_arr = state.detach().cpu().numpy()[0]
+  if state_np_arr.shape != counts[:, :, act].shape:
+    state_np_arr = np.resize(state_np_arr, counts[:, :, act].shape)
   counts[:, :, act] = counts[:, :, act] + state_np_arr
 
 def calculate_intrinsic_reward(counts, state, act, num_act, agg_func_const = 0,beta=1):
@@ -29,6 +31,8 @@ def calculate_intrinsic_reward(counts, state, act, num_act, agg_func_const = 0,b
   n_s = 0
   n_a = 0
 
+  if state_np_arr[0].shape != counts[:, :, act].shape:
+    state_np_arr = np.resize(state_np_arr, counts[:, :, act].shape)
   for a in range(num_act):
     count_act = counts[:, :, a]
     state_counts = count_act * state_np_arr
@@ -117,6 +121,7 @@ def train(args, encoder_model=None):
     'activation': args.rl_activation,
     'discrete_input': args.ae_model_type == 'vqvae',
   }
+  counts = None
   if args.ae_model_type == 'vqvae':
     mlp_kwargs['n_embeds'] = args.codebook_size
     mlp_kwargs['embed_dim'] = args.embedding_dim
@@ -129,6 +134,11 @@ def train(args, encoder_model=None):
 
   else:
     input_dim = ae_model.latent_dim
+
+  
+  if args.count and args.ae_model_type == 'fta_ae':
+    act_space = env.action_space
+    counts = np.ones((args.latent_dim, args.fta_tiles, act_space.n))
 
   policy = mlp(
     [input_dim] + args.policy_hidden + [act_dim],
@@ -209,8 +219,12 @@ def train(args, encoder_model=None):
     # policy.cpu()
 
     # Define mid counts
+    mid_counts = None
     if args.ae_model_type == 'vqvae' and args.count:
       mid_counts = np.zeros((args.codebook_size, args.filter_size**2, act_space.n))
+
+    elif args.ae_model_type == 'fta_ae' and args.count:
+      mid_counts = np.zeros((args.latent_dim, args.fta_tiles, act_space.n))
 
     for _ in range(args.batch_size):
       with torch.no_grad():
@@ -234,6 +248,9 @@ def train(args, encoder_model=None):
 
       # Increment mid counts
       if args.ae_model_type == 'vqvae' and args.count:
+        increment_counts(mid_counts, state, act)
+
+      elif args.ae_model_type == 'fta_ae' and args.count:
         increment_counts(mid_counts, state, act)
 
       # Take the action
@@ -263,6 +280,11 @@ def train(args, encoder_model=None):
         reward = 0
 
       if args.ae_model_type == 'vqvae' and args.count and step >= args.rl_start_step:
+        act_index = act.item()
+        r_intrins = calculate_intrinsic_reward(counts+mid_counts, state, act_index, act_dim, args.agg_func_const, args.beta)
+        reward = reward + r_intrins
+
+      elif args.ae_model_type == 'fta_ae' and args.count and step >= args.rl_start_step:
         act_index = act.item()
         r_intrins = calculate_intrinsic_reward(counts+mid_counts, state, act_index, act_dim, args.agg_func_const, args.beta)
         reward = reward + r_intrins
@@ -381,6 +403,9 @@ def train(args, encoder_model=None):
 
     ## Count Updates ##
     if args.ae_model_type == 'vqvae' and args.count and step >= args.rl_start_step:
+        counts += mid_counts
+
+    elif args.ae_model_type == 'fta_ae' and args.count and step >= args.rl_start_step:
         counts += mid_counts
 
     ### PPO Updates ###
