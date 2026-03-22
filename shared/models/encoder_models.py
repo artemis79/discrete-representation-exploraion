@@ -210,8 +210,6 @@ class AEModel(nn.Module):
     return latents
 
   def decode(self, z):
-    if self.encoder_type == 'fta_ae':
-      z = self.reverse_activation(z)
     return self.decoder(z)
 
   def forward(self, x, return_all=False):
